@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'kotlin-kapt'
 }
 
 android {
@@ -56,9 +57,14 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-livedata-ktx:2.7.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
-    // PostgreSQL JDBC driver
+    // Local SQLite storage (offline counting)
+    implementation 'androidx.room:room-runtime:2.6.1'
+    implementation 'androidx.room:room-ktx:2.6.1'
+    kapt 'androidx.room:room-compiler:2.6.1'
+
+    // PostgreSQL JDBC (server sync)
     implementation 'org.postgresql:postgresql:42.7.2'
 
-    // BCrypt — handles both $2a$ (jBCrypt) and $2b$ (Node.js) prefixes
+    // BCrypt — handles both $2a$ and $2b$ prefixes
     implementation 'at.favre.lib:bcrypt:0.10.2'
 }

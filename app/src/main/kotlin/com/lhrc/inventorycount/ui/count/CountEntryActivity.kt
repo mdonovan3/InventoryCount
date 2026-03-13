@@ -56,10 +56,11 @@ class CountEntryActivity : AppCompatActivity() {
             android.graphics.drawable.ColorDrawable(Color.parseColor(config.theme.titleBar))
         )
 
+        val localRepo = (application as com.lhrc.inventorycount.InventoryCountApp).localCountRepo
         viewModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : androidx.lifecycle.ViewModel> create(c: Class<T>) =
-                CountEntryViewModel(restaurantId, assignmentId, inventoryId, roomId, countDate) as T
+                CountEntryViewModel(restaurantId, assignmentId, inventoryId, countDate, localRepo) as T
         })[CountEntryViewModel::class.java]
 
         adapter = CountEntryAdapter(
@@ -80,15 +81,14 @@ class CountEntryActivity : AppCompatActivity() {
             viewModel.toggleFilter()
         }
 
-        viewModel.entries.observe(this) { entries ->
-            val displayed = viewModel.displayedEntries
+        viewModel.displayedEntries.observe(this) { displayed ->
             adapter.update(displayed, viewModel.isBinRoom)
-            updateRoomTotals(entries)
+            val (theor, counted) = viewModel.roomTotal()
+            updateRoomTotals(theor, counted, displayed.sumOf { it.varianceDollars })
         }
 
         viewModel.filterActive.observe(this) { active ->
             binding.btnFilterActivity.text = if (active) "Show All" else "Activity Only"
-            adapter.update(viewModel.displayedEntries, viewModel.isBinRoom)
         }
 
         viewModel.loading.observe(this) { loading ->
@@ -119,14 +119,10 @@ class CountEntryActivity : AppCompatActivity() {
         viewModel.load()
     }
 
-    private fun updateRoomTotals(entries: List<CountEntry>) {
-        val totalTheor  = entries.sumOf { it.theoreticalOnHand }
-        val totalCounted = entries.sumOf { it.quantityCounted }
-        val totalVarDollars = entries.sumOf { it.varianceDollars }
-
-        binding.textRoomTotalTheor.text   = "Theor: ${fmtQty(totalTheor)}"
-        binding.textRoomTotalCounted.text = "Counted: ${fmtQty(totalCounted)}"
-        binding.textRoomTotalVar.text     = "Var $: ${"$%.2f".format(totalVarDollars)}"
+    private fun updateRoomTotals(theor: Double, counted: Double, varDollars: Double) {
+        binding.textRoomTotalTheor.text   = "Theor: ${fmtQty(theor)}"
+        binding.textRoomTotalCounted.text = "Counted: ${fmtQty(counted)}"
+        binding.textRoomTotalVar.text     = "Var \$: ${"%.2f".format(varDollars)}"
     }
 
     private fun confirmSubmit() {

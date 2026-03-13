@@ -1,18 +1,27 @@
 package com.lhrc.inventorycount.repository
 
 import com.lhrc.inventorycount.db.DatabaseHelper
+import com.lhrc.inventorycount.local.LocalCountEntry
 import com.lhrc.inventorycount.model.CountEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+/**
+ * Handles server-side data operations for counting:
+ *  - Pulling room snapshot from server at claim time (saved locally by caller)
+ *  - Submitting completed local counts to inventory_details
+ */
 class CountStagingRepository(private val restaurantId: String) {
 
-    suspend fun loadRoomEntries(
-        assignmentId: Int,
+    /**
+     * Pull all items + theoreticals for a room at claim time.
+     * Called once when user claims a room; result is saved to local DB.
+     */
+    suspend fun pullRoomSnapshot(
         roomId: Int,
         countDate: LocalDate
-    ): List<CountEntry> = withContext(Dispatchers.IO) {
+    ): List<LocalCountEntry> = withContext(Dispatchers.IO) {
         DatabaseHelper.getConnection(restaurantId).use { conn ->
             val rs = conn.prepareStatement("""
                 SELECT
@@ -21,73 +30,52 @@ class CountStagingRepository(private val restaurantId: String) {
                     pi.inventory_name,
                     pila.location_column,
                     pila.location_row,
-                    COALESCE(t.theoretical_on_hand, 0)  AS theoretical_on_hand,
-                    COALESCE(t.bottle_sales, 0)          AS bottle_sales,
-                    COALESCE(t.glass_sales, 0)           AS glass_sales,
-                    COALESCE(t.purchases, 0)             AS purchases,
-                    COALESCE(pi.unit_price, 0)           AS unit_price,
-                    COALESCE(cs.quantity_counted,
-                             t.theoretical_on_hand, 0)   AS quantity_counted,
-                    cs.count_staging_id
+                    COALESCE(t.theoretical_on_hand, 0) AS theoretical_on_hand,
+                    COALESCE(t.bottle_sales,         0) AS bottle_sales,
+                    COALESCE(t.glass_sales,          0) AS glass_sales,
+                    COALESCE(t.purchases,            0) AS purchases,
+                    COALESCE(pi.unit_price,          0) AS unit_price
                 FROM product_instance_location_associations pila
                 JOIN product_instances pi
                     ON pi.product_instance_id = pila.product_instance_id
                 LEFT JOIN get_theoreticals_active_product_instances_only(?) t
                     ON t.product_instance_location_id = pila.product_instance_location_id
-                LEFT JOIN count_staging cs
-                    ON cs.product_instance_location_id = pila.product_instance_location_id
-                    AND cs.count_room_assignment_id = ?
                 WHERE pila.location_room_id = ?
-                  AND pila.active_location = true
-                  AND pi.active = true
+                  AND pila.active_location  = true
+                  AND pi.active             = true
                 ORDER BY pila.location_column, pila.location_row, pi.inventory_name
             """).apply {
                 setDate(1, java.sql.Date.valueOf(countDate))
-                setInt(2, assignmentId)
-                setInt(3, roomId)
+                setInt(2, roomId)
             }.executeQuery()
 
-            val list = mutableListOf<CountEntry>()
+            val list = mutableListOf<LocalCountEntry>()
             while (rs.next()) {
-                list.add(CountEntry(
+                val theoretical = rs.getDouble("theoretical_on_hand")
+                list.add(LocalCountEntry(
+                    assignmentId              = 0, // filled in by caller after claim
                     productInstanceLocationId = rs.getInt("product_instance_location_id"),
                     productInstanceId         = rs.getInt("product_instance_id"),
                     inventoryName             = rs.getString("inventory_name"),
                     locationColumn            = rs.getInt("location_column"),
                     locationRow               = rs.getInt("location_row"),
-                    theoreticalOnHand         = rs.getDouble("theoretical_on_hand"),
+                    theoreticalOnHand         = theoretical,
+                    unitPrice                 = rs.getDouble("unit_price"),
                     bottleSales               = rs.getDouble("bottle_sales"),
                     glassSales                = rs.getDouble("glass_sales"),
                     purchases                 = rs.getDouble("purchases"),
-                    unitPrice                 = rs.getDouble("unit_price"),
-                    quantityCounted           = rs.getDouble("quantity_counted"),
-                    stagingId                 = rs.getInt("count_staging_id").takeIf { !rs.wasNull() }
+                    quantityCounted           = theoretical  // pre-fill with theoretical
                 ))
             }
             list
         }
     }
 
-    suspend fun upsertEntry(assignmentId: Int, entry: CountEntry) =
-        withContext(Dispatchers.IO) {
-            DatabaseHelper.getConnection(restaurantId).use { conn ->
-                conn.prepareStatement("""
-                    INSERT INTO count_staging
-                        (count_room_assignment_id, product_instance_location_id, quantity_counted)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT (count_room_assignment_id, product_instance_location_id)
-                    DO UPDATE SET quantity_counted = EXCLUDED.quantity_counted,
-                                  updated_at = now()
-                """).apply {
-                    setInt(1, assignmentId)
-                    setInt(2, entry.productInstanceLocationId)
-                    setDouble(3, entry.quantityCounted)
-                }.executeUpdate()
-            }
-        }
-
-    /** Atomic: validate lock still held → insert to inventory_details → clear staging → mark complete */
-    suspend fun completeRoomCount(
+    /**
+     * Atomic submit: verify lock still held → insert all entries to inventory_details
+     * → mark assignment complete. Reads data from [entries] (sourced from local DB).
+     */
+    suspend fun submitRoomCount(
         assignmentId: Int,
         inventoryId: Int,
         entries: List<CountEntry>
@@ -95,16 +83,17 @@ class CountStagingRepository(private val restaurantId: String) {
         DatabaseHelper.getConnection(restaurantId).use { conn ->
             conn.autoCommit = false
             try {
-                // Guard: verify lock is still ours (not admin_released)
-                val checkRs = conn.prepareStatement("""
+                // Guard: verify the room lock is still ours
+                val check = conn.prepareStatement("""
                     SELECT status FROM count_room_assignments
                     WHERE count_room_assignment_id = ? FOR UPDATE
                 """).apply { setInt(1, assignmentId) }.executeQuery()
 
-                check(checkRs.next() && checkRs.getString("status") == "locked") {
+                check(check.next() && check.getString("status") == "locked") {
                     "Room was released by admin — count cannot be submitted"
                 }
 
+                // Insert / upsert all entries to inventory_details
                 val upsert = conn.prepareStatement("""
                     INSERT INTO inventory_details
                         (inventory_id, product_instance_id, product_instance_location_id,
@@ -126,19 +115,17 @@ class CountStagingRepository(private val restaurantId: String) {
                 }
                 upsert.executeBatch()
 
+                // Mark room assignment complete
                 conn.prepareStatement("""
                     UPDATE count_room_assignments
                     SET status = 'completed', completed_at = now()
                     WHERE count_room_assignment_id = ?
                 """).apply { setInt(1, assignmentId) }.executeUpdate()
 
-                conn.prepareStatement("""
-                    DELETE FROM count_staging WHERE count_room_assignment_id = ?
-                """).apply { setInt(1, assignmentId) }.executeUpdate()
-
                 conn.commit()
             } catch (e: Exception) {
-                conn.rollback(); throw e
+                conn.rollback()
+                throw e
             } finally {
                 conn.autoCommit = true
             }

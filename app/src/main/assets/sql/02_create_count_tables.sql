@@ -1,4 +1,6 @@
 -- Run once per database (bones_wine, brg_wine, test_wine)
+-- No server-side staging table needed — counts are stored locally on device
+-- and submitted directly to inventory_details on completion.
 
 CREATE TABLE IF NOT EXISTS count_sessions (
     count_session_id    serial      PRIMARY KEY,
@@ -26,16 +28,7 @@ CREATE TABLE IF NOT EXISTS count_room_assignments (
     release_reason              text
 );
 
-CREATE TABLE IF NOT EXISTS count_staging (
-    count_staging_id                serial      PRIMARY KEY,
-    count_room_assignment_id        integer     NOT NULL REFERENCES count_room_assignments(count_room_assignment_id),
-    product_instance_location_id    integer     NOT NULL REFERENCES product_instance_location_associations(product_instance_location_id),
-    quantity_counted                numeric     NOT NULL DEFAULT 0,
-    updated_at                      timestamp   NOT NULL DEFAULT now(),
-    UNIQUE (count_room_assignment_id, product_instance_location_id)
-);
-
--- Unique constraint on inventory_details for upsert on room completion
+-- Unique constraint on inventory_details for upsert on room submission
 ALTER TABLE inventory_details
     ADD CONSTRAINT IF NOT EXISTS uq_inventory_details_inv_loc
     UNIQUE (inventory_id, product_instance_location_id);

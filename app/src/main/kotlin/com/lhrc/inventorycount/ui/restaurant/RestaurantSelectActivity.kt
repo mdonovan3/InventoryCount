@@ -15,8 +15,6 @@ class RestaurantSelectActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        DbConfig.load(this)
-
         binding = ActivityRestaurantSelectBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
