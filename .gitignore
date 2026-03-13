@@ -1,0 +1,14 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Database credentials - never commit
+/app/db_config.properties
+/app/src/main/assets/db_config.properties
