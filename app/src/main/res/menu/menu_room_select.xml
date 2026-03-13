@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_start_count"
+        android:title="Start Count"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_finalize_count"
+        android:title="Finalize Count"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_reopen_count"
+        android:title="Reopen Count"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_refresh"
+        android:title="Refresh"
+        app:showAsAction="never" />
+
+</menu>

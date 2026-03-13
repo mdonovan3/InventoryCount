@@ -20,5 +20,19 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.login.LoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.room.RoomSelectActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.count.CountEntryActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 </manifest>
